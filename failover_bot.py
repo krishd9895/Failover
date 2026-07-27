@@ -13,7 +13,7 @@ from dotenv import load_dotenv
 # Load configurations
 load_dotenv()
 
-BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
+BOT_TOKEN = os.getenv("BOT_TOKEN")
 OWNER_ID = os.getenv("OWNER_ID", "0")
 MONGO_URI = os.getenv("MONGO_URI")
 DATABASE_NAME = "Failover"
