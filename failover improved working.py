@@ -51,6 +51,14 @@
 #   },
 #   "config_fingerprint": "..."
 # }
+
+# Option A: Add this to your .env file on Machine A:
+# HOST_PC_NAME=Office-PC
+# Or on Machine B:
+# HOST_PC_NAME=Home-Laptop
+
+# Option B: Automatic (Default)
+# If no custom variable is set in .env, the script automatically resolves the underlying host name through Docker/WSL file mounts or platform environment variables.
 ###############################################################################
 """
 
