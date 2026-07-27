@@ -31,10 +31,6 @@ except ValueError:
     logger.critical("OWNER_ID must be a numeric Telegram user id, got: %r", OWNER_ID)
     exit(1)
 
-# NOTE: previously MONGO_URI had a hardcoded placeholder default
-# ("mongodb+srv://ky...") which made this guard clause useless -- an unset
-# MONGO_URI would silently pass validation and fail later with a confusing
-# PyMongo connection error instead of this clear startup message.
 if not BOT_TOKEN or OWNER_ID == 0 or not MONGO_URI:
     logger.critical("Missing core configuration settings (TELEGRAM_BOT_TOKEN, OWNER_ID, MONGO_URI)!")
     exit(1)
@@ -134,15 +130,14 @@ def render_dashboard_view(svc_id, standby_page=1):
     standby_details = ""
     if standby_list:
         for idx, node in enumerate(sliced_standby, start=start_idx + 1):
+            node_alias = node.get('node_alias', 'N/A')
+            hostname = node.get('hostname', 'N/A')
             standby_details += (
-                rf"  🔸 *\[{idx}\] {escape_md(node.get('node_alias', 'N/A'))}*" + "\n"
+                rf"  🔸 *\[{idx}\] {escape_md(hostname)}* \(`{escape_md(node_alias)}`\)" + "\n"
                 rf"      💻 {escape_md(node.get('os', 'N/A'))}" + "\n"
                 rf"      🐍 Py v{escape_md(node.get('python_version', 'N/A'))}" + "\n"
                 rf"      👁 Last seen: {format_date_to_ist(node.get('last_heartbeat'))}" + "\n"
             )
-        # NOTE: this used to be `rf"\n_Page ..."` -- inside a raw string, "\n"
-        # is a literal backslash+n, not a newline, so it rendered as a stray
-        # "n" glued to the previous line instead of a blank line.
         standby_details += "\n" + rf"📄 _Page {standby_page} of {total_pages} \({total_standby} total\)_" + "\n"
     else:
         standby_details = r"  💤 _No backup nodes currently checking in\._" + "\n"
@@ -153,8 +148,8 @@ def render_dashboard_view(svc_id, standby_page=1):
         f"🐕 Watchdog v{escape_md(doc.get('watchdog_version', '1.0.0'))}\n"
         f"{separator}\n"
         rf"👑 *LEADER*" + "\n"
-        rf"  🆔 Node: `{escape_md(leader.get('node_alias', 'None'))}`" + "\n"
-        rf"  🖥 Host: `{escape_md(leader.get('hostname', 'N/A'))}`" + "\n"
+        rf"  🖥 Host PC: *{escape_md(leader.get('hostname', 'N/A'))}*" + "\n"
+        rf"  🆔 Alias: `{escape_md(leader.get('node_alias', 'None'))}`" + "\n"
         rf"  ⚙ PID: `{escape_md(leader.get('pid', 'N/A'))}`  \|  {escape_md(leader.get('os', 'N/A'))}" + "\n"
         rf"  💓 Heartbeats: {escape_md(leader.get('heartbeat_count', 0))}" + "\n"
         rf"  🕐 Last pulse: {format_date_to_ist(leader.get('last_heartbeat'))}" + "\n"
@@ -191,15 +186,28 @@ def render_dashboard_view(svc_id, standby_page=1):
     return status_report, markup
 
 def collect_target_nodes(doc):
-    """Alias list of the current leader plus standby nodes, de-duplicated in order."""
+    """Collects dictionaries containing alias and hostname for leader and standby nodes."""
     all_nodes = []
-    leader_alias = (doc.get("current_leader") or {}).get("node_alias")
+    seen_aliases = set()
+
+    leader = doc.get("current_leader") or {}
+    leader_alias = leader.get("node_alias")
     if leader_alias:
-        all_nodes.append(leader_alias)
+        all_nodes.append({
+            "alias": leader_alias,
+            "hostname": leader.get("hostname", "Leader PC")
+        })
+        seen_aliases.add(leader_alias)
+
     for node in doc.get("standby_nodes", []) or []:
         alias = node.get("node_alias")
-        if alias and alias not in all_nodes:
-            all_nodes.append(alias)
+        if alias and alias not in seen_aliases:
+            all_nodes.append({
+                "alias": alias,
+                "hostname": node.get("hostname", "Standby PC")
+            })
+            seen_aliases.add(alias)
+
     return all_nodes
 
 # --- COMMANDS ---
@@ -240,8 +248,9 @@ def handle_callbacks(call):
                     return
                 for svc in services:
                     svc_id = svc["_id"]
-                    leader = svc.get("current_leader", {}).get("node_alias", "UNKNOWN")
-                    markup.row(InlineKeyboardButton(f"📦 {svc_id} ➔ Active: {leader}", callback_data=f"view:{svc_id}:1"))
+                    leader = svc.get("current_leader", {}) or {}
+                    leader_host = leader.get("hostname", "UNKNOWN PC")
+                    markup.row(InlineKeyboardButton(f"📦 {svc_id} ➔ Active: {leader_host}", callback_data=f"view:{svc_id}:1"))
             except PyMongoError as db_err:
                 bot.answer_callback_query(call.id, f"Database down: {db_err}", show_alert=True)
                 return
@@ -300,8 +309,9 @@ def handle_callbacks(call):
 
             markup = InlineKeyboardMarkup()
 
-            for idx, node_alias in enumerate(sliced_nodes, start=start_idx):
-                markup.row(InlineKeyboardButton(f"🎯 {node_alias}", callback_data=f"set:{svc_id}:{idx}"))
+            for idx, node in enumerate(sliced_nodes, start=start_idx):
+                label = f"🎯 {node['hostname']} ({node['alias']})"
+                markup.row(InlineKeyboardButton(label, callback_data=f"set:{svc_id}:{idx}"))
 
             nav_buttons = []
             if tg_page > 1:
@@ -314,7 +324,7 @@ def handle_callbacks(call):
 
             safe_edit_text(
                 rf"⚠️ *Forced Target Selection*" + "\n"
-                rf"Select a node alias below to lock leadership master configuration for `{escape_md(svc_id)}`:" + "\n\n"
+                rf"Select a node PC below to lock leadership master configuration for `{escape_md(svc_id)}`:" + "\n\n"
                 rf"_Page {tg_page} of {total_tg_pages}_",
                 call.message.chat.id,
                 call.message.message_id,
@@ -336,12 +346,14 @@ def handle_callbacks(call):
                 bot.answer_callback_query(call.id, r"❌ Node selection mismatch or expired data context\.", show_alert=True)
                 return
 
-            chosen_node_alias = all_nodes[target_idx]
+            chosen_node = all_nodes[target_idx]
+            chosen_node_alias = chosen_node["alias"]
+            
             db_collection.update_one(
                 {"_id": svc_id},
                 {"$set": {"forced_leader.node_alias": chosen_node_alias}}
             )
-            bot.answer_callback_query(call.id, f"🔒 Assigned Leader: {chosen_node_alias}", show_alert=True)
+            bot.answer_callback_query(call.id, f"🔒 Assigned Leader: {chosen_node['hostname']}", show_alert=True)
 
             report, markup = render_dashboard_view(svc_id, standby_page=1)
             safe_edit_text(report, call.message.chat.id, call.message.message_id, reply_markup=markup)
@@ -350,9 +362,6 @@ def handle_callbacks(call):
         logger.error(f"MongoDB exception intercepted: {err}")
         bot.send_message(call.message.chat.id, f"❌ Database operations fault: `{escape_md(err)}`", parse_mode="MarkdownV2")
     except Exception as err:
-        # Previously unhandled: a bad/missing service document (e.g. deleted
-        # between listing and clicking) or any other unexpected error would
-        # crash this handler silently with no feedback to the operator.
         logger.exception(f"Unexpected error handling callback '{data}': {err}")
         try:
             bot.answer_callback_query(call.id, "❌ Unexpected error, check server logs.", show_alert=True)
