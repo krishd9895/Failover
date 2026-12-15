@@ -211,12 +211,13 @@ if not SERVICE_ID or not MONGO_URI:
 # 1. HOST IDENTIFICATION & NODE IDENTITY
 # ---------------------------------------------------------------------------
 # Canonical paths a host may bind-mount the machine name into for a container.
-# Resolve the real PC name from the WSL terminal by pasting this one-liner, then
-# hand it to the container as an env var and/or a mount-file source:
+# Resolve the real PC name by pasting this single line in a WSL terminal; it also
+# writes the mount-file source for /etc/host_hostname:
 #
-#   PC="$(cmd.exe /c 'echo %COMPUTERNAME%' 2>/dev/null | tr -d '\r\n')"; echo "$PC"
-#   printf '%s\n' "$PC" > ~/.host_hostname            # source for /etc/host_hostname
-#   docker run -e HOST_HOSTNAME="$PC" -v ~/.host_hostname:/etc/host_hostname:ro ...
+#   PC="$(cmd.exe /c 'echo %COMPUTERNAME%' 2>/dev/null | tr -d '\r\n')"; printf '%s\n' "$PC" > ~/.host_hostname; echo "$PC"
+#
+# then hand it to the container via -e HOST_HOSTNAME="$PC" and/or
+# -v ~/.host_hostname:/etc/host_hostname:ro :
 HOSTNAME_MOUNT_FILES = (
     "/etc/host_hostname",
     "/etc/hostname_host",
